@@ -1,45 +1,129 @@
+import React, { useEffect, useMemo } from 'react';
+import { BackHandler, StatusBar, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+
+/* eslint-disable no-void -- onPress handlers are intentionally fire-and-forget */
+
+import { useBLEController } from './src/hooks/useBLEController';
+import { ControlScreen } from './src/screens/ControlScreen';
+import { ScanScreen } from './src/screens/ScanScreen';
+import { ThemeProvider, useTheme } from './src/ThemeContext';
+import type { Theme } from './src/theme';
+
 /**
- * Sample React Native App
- * https://github.com/facebook/react-native
+ * App shell.
  *
- * @format
+ * There is deliberately no navigation library: the app has exactly two screens
+ * and the only thing that decides which one is visible is BLE connection state.
  */
-
-import { NewAppScreen } from '@react-native/new-app-screen';
-import { StatusBar, StyleSheet, useColorScheme, View } from 'react-native';
-import {
-  SafeAreaProvider,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
-
 function App() {
-  const isDarkMode = useColorScheme() === 'dark';
-
   return (
-    <SafeAreaProvider>
-      <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
-      <AppContent />
-    </SafeAreaProvider>
+    <ThemeProvider>
+      <SafeAreaProvider>
+        <AppFrame />
+      </SafeAreaProvider>
+    </ThemeProvider>
   );
 }
 
-function AppContent() {
-  const safeAreaInsets = useSafeAreaInsets();
+/** Paints the themed background and keeps the status bar in sync with the mode. */
+function AppFrame() {
+  const { theme, mode } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   return (
-    <View style={styles.container}>
-      <NewAppScreen
-        templateFileName="App.tsx"
-        safeAreaInsets={safeAreaInsets}
+    <>
+      <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} />
+      <View style={styles.root}>
+        <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+          <AppShell />
+        </SafeAreaView>
+      </View>
+    </>
+  );
+}
+
+function AppShell() {
+  const {
+    status,
+    devices,
+    connectedDevice,
+    error,
+    isBluetoothOn,
+    reconnectTarget,
+    scanForDevices,
+    connectToDevice,
+    reconnect,
+    sendLedState,
+    disconnect,
+    clearError,
+  } = useBLEController();
+
+  const isConnected = status === 'connected' && connectedDevice !== null;
+
+  // Android hardware back: while controlling the strip, "back" means "go
+  // home" (disconnect) instead of closing the app.
+  useEffect(() => {
+    if (!isConnected) {
+      return;
+    }
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      void disconnect();
+      return true;
+    });
+
+    return () => subscription.remove();
+  }, [isConnected, disconnect]);
+
+  if (isConnected) {
+    const name =
+      connectedDevice.name ??
+      connectedDevice.localName ??
+      reconnectTarget?.name ??
+      'ESP32-RGB';
+
+    return (
+      <ControlScreen
+        deviceName={name}
+        error={error}
+        sendLedState={sendLedState}
+        onDisconnect={disconnect}
+        onDismissError={clearError}
       />
-    </View>
+    );
+  }
+
+  return (
+    <ScanScreen
+      status={status}
+      devices={devices}
+      error={error}
+      isBluetoothOn={isBluetoothOn}
+      reconnectTarget={reconnectTarget}
+      onScan={() => {
+        void scanForDevices();
+      }}
+      onConnect={device => {
+        void connectToDevice(device);
+      }}
+      onReconnect={() => {
+        void reconnect();
+      }}
+      onDismissError={clearError}
+    />
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-});
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: theme.bg,
+    },
+    safe: {
+      flex: 1,
+    },
+  });
 
 export default App;
